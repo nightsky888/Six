@@ -1,0 +1,12 @@
+.DS_Store
+.build/
+dist/
+*.app/
+*.xcuserstate
+xcuserdata/
+materials/
+Backups/
+reading.json
+six-reading-*.json
+Six-before-*.json
+*.pdf

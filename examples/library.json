@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "articles": [
+    {
+      "id": "sample-noticing-details",
+      "title": "Noticing the Small Things",
+      "source": "原创示例文章",
+      "paragraphs": [
+        "Every morning, Lena walked past the same small garden on her way to the library. One day, she stopped to read a wooden sign beside the gate. It listed the plants in bloom and invited visitors to notice their colors. Although her route had not changed, the next few minutes felt different.",
+        "At the library, she tried the same idea with a difficult article. After each paragraph, she wrote down one expression and what it meant in context. The notes were short enough to review later, but specific enough to take her back to the sentence that had puzzled her."
+      ]
+    }
+  ],
+  "notes": [],
+  "positions": {},
+  "current": "sample-noticing-details"
+}
