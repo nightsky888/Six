@@ -19,63 +19,79 @@ extension Color {
 let local = URL.applicationSupportDirectory.appending(path: "Six Reader/reading.json")
 struct Home: View {
   @Environment(\.accessibilityReduceMotion) var reduceMotion
+  @Environment(\.undoManager) var undoManager
+  @State var undoHistory: [DeletedNote] = []
+  @State var toast: DeletedNote?
+  @State var columns = NavigationSplitViewVisibility.all
+  @State var droppedTitle = ""
+  @State var droppedText = ""
+  @State var hovered = ""
+  @State var scrolling = false
   @State private var didEnter = false
-  @State var jumpPulse = ""
-  @State var reviewMotion = 0
+  @State private var highlightEvent: UUID?
+  @State private var highlightFading = false
+  @State var round: PracticeRound?
+  @State private var sourceNote: Note?
+  private static let coverDuration = 0.38
+  @State var route = ReviewRoute.home
+  @State var naming: SetDraft?
+  @State var removingSet: ReviewSet?
+  @State var filters = NoteFilters()
+  @State var showFilters = false
+  @State var shortcutHelp = false
+  @State var multi = false
+  @State var checked = Set<String>()
   @State var book = try! Book.read(Bundle.main.url(forResource: "library", withExtension: "json")!)
   @State var tab = 0
   private var section: Binding<Int> {
     Binding(
       get: { tab },
       set: { next in
+        round = nil
+        if next == 1 { navigate(.home) }
+        toast = nil
         choosing = false
         reviewPlace = nil
         tab = next
-        paper = nil
         clear()
       })
   }
-  @State var paper: Place?
-  @State var all = false
-  @State var shown = Set<String>()
   @State var active = ""
   @State var picked: Note?
   @State var viewing: Note?
+  @State private var openingClick: OpeningClick?
+  func openNote(_ note: Note) {
+    guard viewing == nil else { return }
+    openingClick = studying ? OpeningClick() : nil
+    viewing = note
+  }
   @State var editing: Note?
   @State var deleting: Note?
   @State var importing = false
   @State var error = ""
   @State var locked = false
   @State var loaded = false
-  @State var query = ""
-  @State var type = ""
-  @State var source = ""
-  @State var reviewSelection = ""
+  @State private var paragraphChange = Motion.Burst()
   @State var reviewPlace: Place?
   @State var choosing = false
   var pref: Pref { book.preferences ?? Pref() }
-  var a: Article { book.article(paper?.articleId ?? reviewPlace?.articleId ?? book.current) }
+  var a: Article { book.article(reviewPlace?.articleId ?? book.current) }
   var exam: String {
-    let e = paper?.exam ?? reviewPlace?.exam ?? book.exam ?? ""
+    let e = reviewPlace?.exam ?? book.exam ?? ""
     return a.exams.contains(e) ? e : a.exams[0]
   }
   var index: Int {
-    let i = paper?.index ?? reviewPlace?.index ?? book.positions[a.id] ?? 0
+    let i = reviewPlace?.index ?? book.positions[a.id] ?? 0
     return a.paragraphs.indices.contains(i) ? i : 0
   }
-  var notes: [Note] { book.notes.filter { $0.articleId == a.id && $0.index == index } }
+  var notes: [Note] {
+    let id = a.id, paragraph = index
+    return book.notes.filter { $0.articleId == id && $0.index == paragraph }
+  }
   var exams: [String] { Array(Set(book.articles.flatMap(\.exams))).sorted(by: >) }
   func articles(_ e: String) -> [Article] {
     let items = book.articles.filter { $0.exams.contains(e) }
     return e.isEmpty ? items : items.sorted { $0.id < $1.id }
-  }
-  func stops(_ e: String, _ full: Bool) -> [Place] {
-    articles(e).flatMap { item in
-      item.paragraphs.indices.compactMap { i in
-        full || book.notes.contains(where: { $0.articleId == item.id && $0.index == i })
-          ? Place(articleId: item.id, index: i, exam: e) : nil
-      }
-    }
   }
   func commit(_ next: Book) {
     guard !locked else {
@@ -87,9 +103,8 @@ struct Home: View {
         at: local.deletingLastPathComponent(), withIntermediateDirectories: true)
       try JSONEncoder().encode(next).write(to: local, options: .atomic)
       book = next
-      if !source.isEmpty, !next.notes.contains(where: { $0.articleId == source }) {
-        source = ""
-      }
+      checked.formIntersection(next.notes.map(\.id))
+
     } catch { self.error = error.localizedDescription }
   }
   func change(_ f: (inout Book) -> Void) {
@@ -97,59 +112,69 @@ struct Home: View {
     f(&b)
     commit(b)
   }
-  func clear() {
-    picked = nil
+  func highlight(_ note: Note) {
+    highlightFading = false
+    active = note.id
+    highlightEvent = UUID()
+  }
+  func dismissHighlight() {
+    highlightFading = false
     active = ""
-    jumpPulse = ""
+    highlightEvent = nil
+  }
+  func clear() {
+    hovered = ""
+    scrolling = false
+    picked = nil
+    dismissHighlight()
+  }
+  private var highlightDismissArea: some View {
+    Color.clear.contentShape(Rectangle()).onTapGesture(perform: dismissHighlight)
   }
   func go(_ p: Place, track: Bool = true) {
+    let previous = (a.id, index)
     clear()
-    if paper != nil {
-      if p.exam != exam { shown = [] }
-      paper = p
-    } else if reviewPlace != nil {
+    if reviewPlace != nil {
       reviewPlace = p
     } else {
       change { $0.visit(p, track: track) }
     }
+    if previous != (a.id, index) { paragraphChange.advance() }
   }
   func choose(_ item: Article, _ e: String) {
-    if paper != nil {
-      go(
-        stops(e, all).first { $0.articleId == item.id }
-          ?? Place(articleId: item.id, index: 0, exam: e))
-    } else {
-      go(Place(articleId: item.id, index: book.positions[item.id] ?? 0, exam: e))
-    }
+    go(Place(articleId: item.id, index: book.positions[item.id] ?? 0, exam: e))
   }
   func neighbor(_ d: Int) -> Place? {
-    if paper == nil {
-      return a.paragraphs.indices.contains(index + d)
-        ? Place(articleId: a.id, index: index + d, exam: exam) : nil
-    }
-    let items = stops(exam, all)
-    return d > 0
-      ? items.first { ($0.articleId, $0.index) > (a.id, index) }
-      : items.last { ($0.articleId, $0.index) < (a.id, index) }
+    a.paragraphs.indices.contains(index + d)
+      ? Place(articleId: a.id, index: index + d, exam: exam) : nil
   }
-  private var visiblePage: Int { paper == nil ? tab : 0 }
 
   var body: some View {
-    NavigationSplitView {
+    NavigationSplitView(columnVisibility: $columns) {
       PageNavigation(selection: section, articles: book.articles.count, notes: book.notes.count)
         .opacity(didEnter || reduceMotion ? 1 : 0)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: didEnter)
+        .animation(reduceMotion ? nil : Motion.Fade.page.animation, value: didEnter)
         .navigationSplitViewColumnWidth(min: 190, ideal: 228, max: 280)
+        .disabled(round != nil)
+        .accessibilityHidden(round != nil)
+        .toolbar(removing: round == nil ? nil : .sidebarToggle)
         .toolbar {
-          ToolbarItem(placement: .primaryAction) {
-            Button {
-              importing = true
-            } label: {
-              SixGlyph(kind: 3).stroke(style: StrokeStyle(lineWidth: 1.65, lineCap: .round, lineJoin: .round))
-                .frame(width: 20, height: 20).accessibilityLabel("导入文章")
+          if round == nil {
+            ToolbarItem(placement: .primaryAction) {
+              Button {
+                importing = true
+              } label: {
+                SixGlyph(kind: 3).stroke(style: StrokeStyle(lineWidth: 1.65, lineCap: .round, lineJoin: .round))
+                  .frame(width: 20, height: 20).accessibilityLabel("导入文章")
+              }
+              .help("导入文章")
+              .keyboardShortcut("i")
             }
-            .help("导入文章")
-            .keyboardShortcut("i")
+          } else {
+            ToolbarItem(placement: columns == .detailOnly ? .navigation : .primaryAction) {
+              Button { round = nil } label: { Image(systemName: "xmark") }
+                .help("退出复习 (Esc)").accessibilityLabel("退出复习")
+            }
           }
         }
     } detail: {
@@ -157,26 +182,84 @@ struct Home: View {
         Color(nsColor: .textBackgroundColor).ignoresSafeArea()
         // Do not keep hidden AppKit text views in the window. Their cursor
         // rectangles can otherwise overlap the controls on the visible page.
-        Group {
-          switch visiblePage {
+        ZStack {
+          switch tab {
           case 1: review
           case 2: settings
           default: reader
           }
         }
         .opacity(didEnter || reduceMotion ? 1 : 0)
-        .offset(y: didEnter || reduceMotion ? 0 : 8)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.20).delay(0.05), value: didEnter)
+        .contentFade(on: tab, style: .page)
+        .animation(reduceMotion ? nil : Motion.Fade.page.animation, value: didEnter)
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .disabled(round != nil)
+      .accessibilityHidden(round != nil)
+      .toolbar {
+        if let round, round.mode == .card, let id = round.current.first,
+           let note = book.notes.first(where: { $0.id == id }) {
+          if #available(macOS 26, *) {
+            ToolbarSpacer(.flexible, placement: .primaryAction)
+          }
+          ToolbarItem(placement: .primaryAction) {
+            Button { sourceNote = note } label: { Image(systemName: "doc.text") }
+              .help("查看原文").accessibilityLabel("查看原文")
+          }
+          if #available(macOS 26, *) {
+            ToolbarSpacer(.fixed, placement: .primaryAction)
+          }
+          ToolbarItem(placement: .primaryAction) {
+            StarControl(on: book.stars.contains(id)) { setStar(id, $0) }
+          }
+        }
+      }
     }
     .navigationSplitViewStyle(.balanced)
+    .practiceWindowTitle(hidden: round != nil)
+    .overlay {
+      ZStack {
+        if let round {
+          PracticeView(book: book, round: round, update: { self.round = $0 }, star: setStar,
+                       leave: { self.round = nil })
+            .padding(.top, 48)
+            .background(Color(nsColor: .textBackgroundColor))
+            .transition(reduceMotion ? .opacity : .move(edge: .bottom))
+        }
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .ignoresSafeArea()
+      // Let the native toolbar appear first. Only delay the incoming page.
+      .animation(
+        reduceMotion ? Motion.Fade.local.animation
+          : .smooth(duration: Self.coverDuration).delay(round == nil ? 0 : 0.05),
+        value: round != nil)
+    }
+    .overlay(alignment: .bottom) { if studying { undoToast } }
     .task {
       guard !didEnter else { return }
-      if !reduceMotion { try? await Task.sleep(for: .milliseconds(25)) }
+      await Task.yield()
       if !Task.isCancelled { didEnter = true }
     }
-    .focusedSceneValue(\.readingSection, section)
+    .onChange(of: reduceMotion) {
+      if reduceMotion && highlightFading { dismissHighlight() }
+    }
+    .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
+      scrolling = false
+    }
+    .task(id: highlightEvent) {
+      guard let event = highlightEvent, pref.highlightStyle == .glass else { return }
+      do {
+        try await Task.sleep(for: .milliseconds(pref.highlightTenths * 100))
+        guard highlightEvent == event else { return }
+        if !reduceMotion {
+          highlightFading = true
+          try await Task.sleep(for: .milliseconds(Passage.exitMilliseconds))
+        }
+      } catch { return }
+      if highlightEvent == event { dismissHighlight() }
+    }
+    .focusedSceneValue(\.readingSection, round == nil ? section : nil)
     .preferredColorScheme(pref.theme == "system" ? nil : pref.theme == "dark" ? .dark : .light)
     .onAppear {
       guard !loaded else { return }
@@ -188,24 +271,49 @@ struct Home: View {
         }
       }
     }
+    .sheet(item: $sourceNote) { n in
+      let article = book.article(n.articleId)
+      VStack(alignment: .leading, spacing: 18) {
+        Text(article.title).font(.title2.bold()).lineLimit(2)
+        Text(article.source + " · 第 \(n.index+1) 段").foregroundStyle(.secondary)
+        ScrollView {
+          Text(article.paragraphs[n.index]).font(.custom("Georgia", size: 20)).lineSpacing(6)
+            .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        HStack { Spacer(); Button("关闭") { sourceNote = nil }.keyboardShortcut(.cancelAction) }
+      }.padding(24).frame(width: 560, height: 410)
+    }
+    .sheet(isPresented: $shortcutHelp) { ShortcutHelp() }
+    .sheet(item: $naming) { draft in
+      SetNameSheet(draft: draft, save: saveSet)
+    }
+    .alert("删除复习集？", isPresented: Binding(get: { removingSet != nil }, set: { if !$0 { removingSet = nil } }),
+           presenting: removingSet) { group in
+      Button("取消", role: .cancel) {}
+      Button("删除", role: .destructive) {
+        change { $0.collections?.removeAll { $0.id == group.id } }
+        if !book.sets.contains(where: { $0.id == group.id }) { navigate(.home) }
+      }
+    } message: { group in Text("删除「" + group.name + "」不会删除任何批注。") }
     .sheet(item: $viewing) { note in
       Editor(note: note, original: book.article(note.articleId).paragraphs[note.index], save: nil)
-        .background(OutsideSheetClick { viewing = nil })
+        .background(OutsideSheetClick(opening: openingClick) { viewing = nil })
     }
     .sheet(item: $editing) { note in
-      Editor(note: note, original: book.article(note.articleId).paragraphs[note.index]) { n in
+      Editor(note: note, original: book.article(note.articleId).paragraphs[note.index], protect: studying) { n in
         change { b in
           b.notes.removeAll { $0.id == n.id }
           b.notes.append(n)
         }
+        guard book.notes.contains(where: { $0.id == n.id && $0.updated == n.updated }) else { return false }
         picked = nil
-        active = n.id
-        shown.insert(n.id)
+        highlight(n)
+        return true
       }
     }
-    .sheet(isPresented: $importing) {
-      Importer { item in
-        paper = nil
+    .sheet(isPresented: $importing, onDismiss: { droppedText = ""; droppedTitle = "" }) {
+      Importer(source: droppedTitle, title: droppedTitle, text: droppedText) { item in
+        round = nil
         reviewPlace = nil
         tab = 0
         clear()
@@ -221,11 +329,7 @@ struct Home: View {
     ) { n in
       Button("取消", role: .cancel) {}
       Button("删除", role: .destructive) {
-        change { b in
-          b.notes.removeAll { $0.id == n.id }
-          b.recallRatings?[n.id] = nil
-        }
-        clear()
+        removeNote(n)
       }
     }
     .alert("Six", isPresented: Binding(get: { !error.isEmpty }, set: { _ in error = "" })) {
@@ -242,14 +346,12 @@ struct Home: View {
         selection: Binding(
           get: { exam },
           set: { e in
-            if paper != nil, let first = stops(e, all).first {
-              go(first)
-            } else if let item = articles(e).first {
+            if let item = articles(e).first {
               choose(item, e)
             }
           })
       ) {
-        ForEach(exams.filter { paper == nil || !$0.isEmpty }, id: \.self) { e in
+        ForEach(exams, id: \.self) { e in
           Text(label(e)).tag(e)
         }
       }.labelsHidden().frame(maxWidth: .infinity)
@@ -258,13 +360,13 @@ struct Home: View {
         VStack(spacing: 8) {
           ForEach(articles(exam)) { item in
             Button {
-              if paper == nil { tab = 0 }
+              tab = 0
               choose(item, exam)
               choosing = false
             } label: {
               VStack(alignment: .leading, spacing: 7) {
                 Text(item.title).fontWeight(.medium).lineLimit(2)
-                Text("已读 \(book.seen(item).count) / \(item.paragraphs.count) 段").font(.caption)
+                Text(progressLabel(item)).font(.caption)
                   .foregroundStyle(.secondary)
               }.padding(12).frame(maxWidth: .infinity, alignment: .leading).background(
                 item.id == a.id ? Color.sixBlue.opacity(0.13) : .clear,
@@ -274,7 +376,7 @@ struct Home: View {
           }
         }
       }
-      if paper == nil, let p = book.resume, book.article(p.articleId).id == p.articleId {
+      if let p = book.resume, book.article(p.articleId).id == p.articleId {
         Button {
           tab = 0
           reviewPlace = nil
@@ -293,9 +395,8 @@ struct Home: View {
   var reader: some View {
     VStack(spacing: 20) {
       HStack(spacing: 12) {
-        if paper != nil || reviewPlace != nil {
+        if reviewPlace != nil {
           Button {
-            paper = nil
             reviewPlace = nil
             choosing = false
             tab = 1
@@ -308,10 +409,12 @@ struct Home: View {
         Button {
           choosing.toggle()
         } label: {
-          Text((exam == a.exams[0] ? a.source : label(exam)) + "  ·  " + a.title)
-            .lineLimit(1).padding(.vertical, 5).contentShape(Rectangle())
+          HStack(spacing: 5) {
+            Text((exam == a.exams[0] ? a.source : label(exam)) + "  ·  " + a.title).lineLimit(1).contentFade(on: a.id)
+            Image(systemName: "chevron.down").font(.caption2)
+          }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ReadingButtonStyle())
         .help("选择试卷和文章")
         .accessibilityHint("打开试卷与文章列表")
         .popover(isPresented: $choosing, arrowEdge: .bottom) {
@@ -319,37 +422,40 @@ struct Home: View {
             .foregroundStyle(.primary).font(.body).controlSize(.regular)
         }
         Spacer()
-        if paper != nil {
-          Picker("浏览方式", selection: $all) {
-            Text("按批注段落").tag(false)
-            Text("逐段").tag(true)
-          }.labelsHidden().fixedSize()
-        }
       }.font(.callout).foregroundStyle(.secondary).controlSize(.small)
+      .readerChrome(scrolling: scrolling)
       GeometryReader { area in
         ScrollViewReader { proxy in
           ScrollView {
             VStack(alignment: .leading, spacing: 22) {
               Paragraph(
-                text: a.paragraphs[index], pref: pref, notes: notes, active: active,
-                pulseNote: reduceMotion ? "" : jumpPulse,
+                text: a.paragraphs[index], pref: pref, notes: notes, active: hovered.isEmpty ? active : hovered,
+                preview: studying, hovering: !hovered.isEmpty,
+                selecting: picked != nil && editing == nil,
+                highlightEvent: highlightEvent, highlightFading: highlightFading,
+                openNote: openNote,
                 annotate: { range in
                   editing = selection(a, index, range)
                 }
               ) {
                 range in
                 picked = selection(a, index, range)
-                if range.length == 0 {
+                if range.length == 0 && !studying {
                   let hits = notes.filter {
                     $0.type != "paragraph" && NSLocationInRange(range.location, $0.range!)
                   }
                   if let hit = hits.first(where: { $0.id != active }) ?? hits.first {
-                    shown.formUnion(hits.map(\.id))
-                    active = hit.id
-                    DispatchQueue.main.async { proxy.scrollTo(hit.id, anchor: .center) }
+                    highlight(hit)
+                    DispatchQueue.main.async { if active == hit.id { proxy.scrollTo(hit.id) } }
+                  } else {
+                    dismissHighlight()
                   }
+                } else {
+                  dismissHighlight()
                 }
-              }.frame(width: max(1, area.size.width - 16)).id("passage")
+              }
+              .frame(width: max(1, area.size.width))
+              .id("passage")
               HStack(spacing: 18) {
                 if !notes.isEmpty {
                   Label("批注 · \(notes.count)", systemImage: "square.grid.2x2")
@@ -368,45 +474,49 @@ struct Home: View {
                     Color.sixBlue
                   ).fixedSize()
                 }
-              }.font(.callout).buttonStyle(.plain).foregroundStyle(.secondary)
+              }.font(.callout).buttonStyle(ReadingButtonStyle()).foregroundStyle(.secondary)
+                .padding(.horizontal, Paragraph.gutter)
               if !notes.isEmpty {
                 NoteGrid {
                   ForEach(notes) { n in
                     card(n, false) {
-                      active = n.id
+                      highlight(n)
                       proxy.scrollTo("passage")
                     }.id(n.id)
+                    .onHover { over in
+                      guard studying else { return }
+                      if over { hovered = n.id }
+                      else if hovered == n.id { hovered = "" }
+                    }
+                    .onDisappear { if hovered == n.id { hovered = "" } }
+                    .transition(reduceMotion ? .identity : .opacity.animation(Motion.Fade.local.animation))
                   }
                 }
+                .transition(reduceMotion ? .identity : .opacity.animation(Motion.Fade.local.animation))
+                .padding(.horizontal, Paragraph.gutter)
               }
-            }.frame(width: max(1, area.size.width - 16), alignment: .leading).padding(.top, 18)
-              .padding(
-                .bottom, 20)
+            }
+            .frame(width: max(1, area.size.width), alignment: .leading)
+            .animation(reduceMotion || !studying ? nil : Motion.layout, value: notes.map(\.id))
+            .padding(.top, 18).padding(.bottom, 20)
+            .frame(maxWidth: .infinity, minHeight: area.size.height, alignment: .topLeading)
+            .background { highlightDismissArea }
           }.scrollIndicators(.hidden, axes: .vertical)
         }
-      }.id("\(a.id)-\(index)")
-      HStack {
-        Button {
-          if let p = neighbor(-1) { go(p) }
-        } label: {
-          Label("上一段", systemImage: "chevron.left")
-        }.readingAction().disabled(neighbor(-1) == nil)
-          .keyboardShortcut(.leftArrow, modifiers: [])
-        Spacer()
-        Text("第 \(index+1) / \(a.paragraphs.count) 段").monospacedDigit().foregroundStyle(.secondary)
-        Spacer()
-        Button {
-          if let p = neighbor(1) { go(p) }
-        } label: {
-          HStack {
-            Text("下一段")
-            Image(systemName: "chevron.right")
-          }
-        }.disabled(neighbor(1) == nil)
-          .keyboardShortcut(.rightArrow, modifiers: []).readingAction()
-      }
-
+      }.id("\(a.id)-\(index)-\(studying)")
+      .contentFade(on: paragraphChange.pulse)
+      readingFooter.readerChrome(scrolling: scrolling)
     }.frame(maxWidth: 820).padding(.horizontal, 40).padding(.vertical, 30)
       .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .background { highlightDismissArea }
+      .background {
+        if studying {
+          ReadingGestures(turn: { step in
+            if !choosing, let p = neighbor(step) { go(p) }
+          }, scrolling: $scrolling)
+          fontKeys
+        }
+      }
+      .dropDestination(for: URL.self) { urls, _ in dropText(urls) }
   }
 }

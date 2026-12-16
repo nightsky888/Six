@@ -18,7 +18,7 @@ struct SectionCommands: Commands {
       Divider()
       Button("精读") { section = 0 }.keyboardShortcut("1").disabled(section == nil)
       Button("复习") { section = 1 }.keyboardShortcut("2").disabled(section == nil)
-      Button("用户中心") { section = 2 }.keyboardShortcut("3").disabled(section == nil)
+      Button("设置") { section = 2 }.keyboardShortcut("3").disabled(section == nil)
     }
   }
 }
@@ -37,6 +37,7 @@ struct PageNavigation: View {
   @Binding var selection: Int
   let articles: Int
   let notes: Int
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.colorSchemeContrast) private var contrast
 
   var body: some View {
@@ -44,7 +45,7 @@ struct PageNavigation: View {
       VStack(alignment: .leading, spacing: 0) {
         row(0, "精读", count: articles)
         row(1, "复习", count: notes)
-        row(2, "用户中心")
+        row(2, "设置")
       }
       .padding(.horizontal, 10).padding(.top, 4)
     }
@@ -56,10 +57,16 @@ struct PageNavigation: View {
       selection = index
     } label: {
       HStack(spacing: 7) {
-        SixGlyph(kind: index)
-          .stroke(style: StrokeStyle(lineWidth: contrast == .increased ? 1.35 : 1, lineCap: .round, lineJoin: .round))
-          .foregroundStyle(selected ? Color.white : .sixBlue)
-          .frame(width: 18, height: 18).accessibilityHidden(true)
+        Group {
+          if index == 2 {
+            Image(systemName: "gearshape").font(.system(size: 15))
+          } else {
+            SixGlyph(kind: index)
+              .stroke(style: StrokeStyle(lineWidth: contrast == .increased ? 1.35 : 1, lineCap: .round, lineJoin: .round))
+          }
+        }
+        .foregroundStyle(selected ? Color.white : .sixBlue)
+        .frame(width: 18, height: 18).accessibilityHidden(true)
         Text(title).fontWeight(selected ? .semibold : .regular)
           .foregroundStyle(selected ? Color.white : .primary)
         Spacer()
@@ -73,6 +80,7 @@ struct PageNavigation: View {
       .background(
         selected ? Color.sixBlue : .clear,
         in: RoundedRectangle(cornerRadius: 8))
+      .animation(reduceMotion ? nil : Motion.Fade.local.animation, value: selected)
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)

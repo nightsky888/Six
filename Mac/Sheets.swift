@@ -3,12 +3,40 @@ import SwiftUI
 struct Editor: View {
   @Environment(\.dismiss) var dismiss
   @State var note: Note
-  let original: String, save: ((Note) -> Void)?
+  let original: String, save: ((Note) -> Bool)?
+  let initial: String
+  let draft: NoteDraft?
+  @State private var warning = ""
+  @State private var recovered = false
+  init(note: Note, original: String, protect: Bool = false, save: ((Note) -> Bool)?) {
+    self.original = original
+    self.save = save
+    initial = note.body
+    var value = note
+    if protect {
+      let store = NoteDraft(note: note, original: original, local: local)
+      draft = store
+      if let saved = store.read() {
+        value.body = saved
+        _recovered = State(initialValue: true)
+      }
+    } else { draft = nil }
+    _note = State(initialValue: value)
+  }
+  private func writeDraft(_ text: String) {
+    guard let draft else { return }
+    do {
+      try draft.update(text)
+      warning = ""
+    } catch { warning = "草稿写入失败，请保留窗口" }
+  }
   private var empty: Bool { note.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
   private func submit() {
     guard let save, !empty else { return }
+    if note.created == nil { note.created = initial.isEmpty ? now : note.updated }
     note.updated = now
-    save(note)
+    guard save(note) else { warning = "批注保存失败，请检查本地文件"; return }
+    writeDraft(initial)
     dismiss()
   }
   private var excerpt: some View {
@@ -37,15 +65,24 @@ struct Editor: View {
         .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 9))
         .overlay(RoundedRectangle(cornerRadius: 9).stroke(.separator))
       HStack {
+        if !warning.isEmpty { Text(warning).foregroundStyle(.red).font(.caption) }
+        else if draft != nil && note.body != initial {
+          Text(recovered ? "已恢复草稿" : "已暂存草稿").font(.caption).foregroundStyle(.secondary)
+          Button("丢弃草稿") { writeDraft(initial); if warning.isEmpty { dismiss() } }
+            .controlSize(.small)
+        }
         Spacer()
         if save != nil {
-          Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
+          Button(draft != nil && note.body != initial ? "稍后继续" : "取消") {
+            if warning.isEmpty { dismiss() }
+          }.keyboardShortcut(.cancelAction)
           Button("保存批注", action: submit).buttonStyle(.borderedProminent).disabled(empty)
         } else {
           Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction)
         }
       }.controlSize(.large)
     }.padding(26).frame(width: 640)
+      .onChange(of: note.body) { _, text in writeDraft(text) }
   }
 }
 struct Importer: View {
@@ -85,8 +122,20 @@ struct Importer: View {
     }.padding(24).frame(width: 610, height: 500)
   }
 }
+// A sheet can receive the second click in a different window, resetting AppKit's clickCount.
+struct OpeningClick {
+  let time = ProcessInfo.processInfo.systemUptime
+  let point = NSEvent.mouseLocation
+  func repeats(_ event: NSEvent) -> Bool {
+    let p = NSEvent.mouseLocation
+    return event.type == .leftMouseDown && event.timestamp - time <= NSEvent.doubleClickInterval
+      && hypot(p.x - point.x, p.y - point.y) <= 6
+  }
+}
+
 // Keep the native editor sheet, but let a click on its parent dismiss a read-only note.
 struct OutsideSheetClick: NSViewRepresentable {
+  let opening: OpeningClick?
   let close: () -> Void
 
   final class Tracker: NSView {
@@ -106,7 +155,11 @@ struct OutsideSheetClick: NSViewRepresentable {
     view.monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) {
       [weak view] event in
       guard let sheet = view?.window, let parent = sheet.sheetParent,
-            event.window === parent, parent.attachedSheet === sheet,
+            parent.attachedSheet === sheet else { return event }
+      if (event.window === parent || event.window === sheet), opening?.repeats(event) == true {
+        return nil
+      }
+      guard event.window === parent,
             !sheet.frame.contains(NSEvent.mouseLocation) else { return event }
       close()
       return nil
