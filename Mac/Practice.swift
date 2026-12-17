@@ -6,6 +6,7 @@ struct PracticeView: View {
   let update: (PracticeRound) -> Void
   let star: (String, Bool) -> Void
   let leave: () -> Void
+  var complete: (() -> Void)? = nil
   @Environment(\.accessibilityReduceMotion) private var reduced
   @State private var revealed = Set<String>()
   @State private var focusID = ""
@@ -23,9 +24,13 @@ struct PracticeView: View {
   private var allVisible: Bool { Set(round.current).isSubset(of: revealed) }
   private func toggle(_ n: Note) {
     focusID = n.id
-    if !revealed.insert(n.id).inserted { revealed.remove(n.id) }
+    withAnimation(reduced ? nil : Motion.answer) {
+      if !revealed.insert(n.id).inserted { revealed.remove(n.id) }
+    }
   }
-  private func toggleAll() { revealed = allVisible ? [] : Set(round.current) }
+  private func toggleAll() {
+    withAnimation(reduced ? nil : Motion.answer) { revealed = allVisible ? [] : Set(round.current) }
+  }
   private func select(_ direction: Int) {
     let ids = round.current
     guard let i = ids.firstIndex(of: target) else { return }
@@ -43,7 +48,7 @@ struct PracticeView: View {
     guard index >= 0, index != round.cursor else { return }
     var next = round
     next.move(index - round.cursor)
-    if next.finished { leave(); return }
+    if next.finished { (complete ?? leave)(); return }
     reset()
     update(next)
     questionChange.advance()
@@ -65,14 +70,11 @@ struct PracticeView: View {
             }
           }.id(round.cursor)
             .onChange(of: focusID) { _, id in
-              if passage && !id.isEmpty { proxy.scrollTo(id) }
+              if passage && !id.isEmpty { withAnimation(reduced ? nil : Motion.locate) { proxy.scrollTo(id) } }
             }
         }
         .contentFade(on: questionChange.pulse)
-        VStack(spacing: 8) {
-          footer
-          progressBar.offset(y: 18)
-        }
+        footer
       }
     }.frame(maxWidth: 820).padding(.horizontal, 36).padding(.vertical, 24)
       .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -95,7 +97,9 @@ struct PracticeView: View {
 
   private func original(_ paragraph: String) -> some View {
     VStack(alignment: .leading, spacing: 20) {
-      Paragraph(practicing: true, text: paragraph, pref: book.preferences ?? Pref(), notes: current,
+      Paragraph(practicing: true,
+                answerRanges: current.first.map { book.article($0.articleId).answerRanges($0.index) } ?? [],
+                text: paragraph, pref: book.preferences ?? Pref(), notes: current,
                 active: hover, preview: false, hovering: !hover.isEmpty, selecting: false,
                 highlightEvent: nil, highlightFading: false, openNote: toggle,
                 annotate: { _ in }, action: { _ in })
@@ -112,9 +116,9 @@ struct PracticeView: View {
               VStack(alignment: .leading, spacing: 8) {
                 Text(n.quote ?? "段落批注").font(.headline).fixedSize(horizontal: false, vertical: true)
                 if revealed.contains(n.id) {
-                  Text(n.body).font(.body).fixedSize(horizontal: false, vertical: true).revealOnAppear()
+                  Text(n.body).font(.system(size: 15)).lineSpacing(3).fixedSize(horizontal: false, vertical: true).revealOnAppear(delay: 0.045).transition(.identity)
                 } else {
-                  Text("点击查看批注").foregroundStyle(.secondary).font(.callout)
+                  Text("点击查看批注").foregroundStyle(.secondary).font(.callout).transition(.identity)
                 }
               }.frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
                 .padding(.vertical, 14).padding(.leading, 14).contentShape(Rectangle())
@@ -124,8 +128,8 @@ struct PracticeView: View {
               star(n.id, value)
             }.padding(7)
           }
-          .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 10))
-          .overlay(RoundedRectangle(cornerRadius: 10)
+          .background(Color(nsColor: AnnotationTint(type: n.type).color).opacity(0.045), in: RoundedRectangle(cornerRadius: 12))
+          .overlay(RoundedRectangle(cornerRadius: 12)
             .strokeBorder(target == n.id ? Color.sixBlue : Color.secondary.opacity(0.15), lineWidth: 1.4)
             .animation(reduced ? nil : Motion.micro, value: target == n.id)
             .allowsHitTesting(false))
@@ -138,56 +142,34 @@ struct PracticeView: View {
     }.padding(.horizontal, 8).padding(.vertical, 12)
   }
 
+  private func example(_ n: Note, in paragraph: String) -> AttributedString {
+    let slice = n.contextSlice(in: paragraph)
+    guard let range = n.range, let match = Range(range, in: paragraph),
+          match.lowerBound >= slice.startIndex, match.upperBound <= slice.endIndex
+    else { return AttributedString(n.context(in: paragraph)) }
+    var target = AttributedString(slice[match])
+    target.backgroundColor = Color(nsColor: AnnotationTint(type: n.type).color).opacity(0.24)
+    target.foregroundColor = Color.primary
+    return AttributedString(slice[..<match.lowerBound]) + target + AttributedString(slice[match.upperBound...])
+  }
+
   private func flashcard(_ n: Note, _ paragraph: String) -> some View {
     let short = n.practiceType == "word" || n.practiceType == "phrase"
     return VStack(spacing: 22) {
-      Text(n.quote ?? paragraph).font(.custom("Georgia", size: short ? 34 : 22))
+      Text(n.quote ?? paragraph).font(.custom("Georgia", size: short ? 38 : 23))
         .multilineTextAlignment(short ? .center : .leading).textSelection(.enabled)
         .lineSpacing(5).fixedSize(horizontal: false, vertical: true)
       if short {
-        Text(n.context(in: paragraph)).font(.custom("Georgia", size: 19)).lineSpacing(5)
+        Text(example(n, in: paragraph)).font(.custom("Georgia", size: 19)).lineSpacing(5)
           .foregroundStyle(.secondary).multilineTextAlignment(.center).textSelection(.enabled)
       }
       if revealed.contains(n.id) {
-        Divider()
-        Text(n.body).font(.system(size: 19)).lineSpacing(5).textSelection(.enabled)
-          .fixedSize(horizontal: false, vertical: true).revealOnAppear()
+        Divider().frame(maxWidth: 120).transition(.identity)
+        Text(n.body).font(.system(size: 18)).lineSpacing(6).multilineTextAlignment(short ? .center : .leading).textSelection(.enabled)
+          .fixedSize(horizontal: false, vertical: true).revealOnAppear(delay: 0.045).transition(.identity)
       }
     }.padding(.horizontal, 24).frame(maxWidth: 640)
       .frame(maxWidth: .infinity)
-  }
-
-  private var progressBar: some View {
-    let count = round.steps.count
-    let fraction = CGFloat(round.cursor + 1) / CGFloat(count)
-    return GeometryReader { bounds in
-      let width = bounds.size.width
-      Capsule().fill(.primary.opacity(0.12))
-        .frame(height: 3)
-        .overlay(alignment: .leading) {
-          Capsule().fill(.primary.opacity(0.48))
-            .frame(width: width * fraction)
-            .animation(reduced ? nil : .smooth(duration: 0.30), value: fraction)
-        }
-        .frame(maxHeight: .infinity)
-        .contentShape(Rectangle())
-        .gesture(DragGesture(minimumDistance: 0).onChanged { value in
-          guard width > 0 else { return }
-          let position = min(max(value.location.x / width, 0), 1)
-          go(to: max(0, Int(ceil(position * CGFloat(count))) - 1))
-        })
-    }
-    .frame(maxWidth: 576).frame(height: 24)
-    .accessibilityElement()
-    .accessibilityLabel("复习进度")
-    .accessibilityValue("第 \(round.cursor + 1) 条，共 \(count) 条")
-    .accessibilityAdjustableAction { direction in
-      switch direction {
-      case .increment where round.cursor + 1 < count: advance(1)
-      case .decrement: advance(-1)
-      default: break
-      }
-    }
   }
 
   private var footer: some View {
@@ -196,13 +178,13 @@ struct PracticeView: View {
         .buttonStyle(ReadingButtonStyle()).disabled(round.cursor == 0).accessibilityLabel("上一条")
       Spacer()
       Button(allVisible ? "隐藏批注" : (passage ? "显示全部批注" : "显示批注"), action: toggleAll)
-        .readingAction().help("空格键")
+        .buttonStyle(ReadingButtonStyle()).font(.callout.weight(.medium)).help("空格键")
       Spacer()
       let last = round.cursor + 1 == round.steps.count
       Button { advance(1) } label: {
         Image(systemName: last ? "checkmark" : "chevron.right").frame(width: 32,height: 25)
       }.buttonStyle(ReadingButtonStyle()).help(last ? "返回" : "下一条").accessibilityLabel(last ? "返回" : "下一条")
-    }.frame(maxWidth: 410)
+    }.foregroundStyle(.secondary).frame(maxWidth: 380)
   }
 }
 

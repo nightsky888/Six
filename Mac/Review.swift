@@ -9,6 +9,8 @@ extension Home {
       highlight(n)
     }
     return NoteCard(
+      type: n.type, starred: book.stars.contains(n.id),
+      highlighted: !list && active == n.id && !highlightFading,
       quote: n.quote ?? (list ? item.paragraphs[n.index] : nil),
       comment: n.body,
       source: list ? item.source + " · " + item.title + " · 第 \(n.index+1) 段" : nil,
@@ -127,6 +129,17 @@ struct NoteGrid<Content: View>: View {
 }
 
 private struct NoteCard<Actions: View>: View {
+  @Environment(\.accessibilityReduceMotion) private var reduced
+  @State private var over = false
+  @FocusState private var menuFocused: Bool
+  @State private var expanded = false
+  @State private var fullHeight: CGFloat = 0
+  @State private var limitedHeight: CGFloat = 0
+  let type: String
+  let starred: Bool
+  private var paragraph: Bool { type == "paragraph" }
+  private var tint: Color { Color(nsColor: AnnotationTint(type: type).color) }
+  let highlighted: Bool
   let quote: String?
   let comment: String?
   let source: String?
@@ -136,12 +149,27 @@ private struct NoteCard<Actions: View>: View {
 
   private var preview: some View {
     VStack(alignment: .leading, spacing: 5) {
-      if let quote {
-        Text(quote).font(.custom("Georgia-Bold", size: 18))
-          .lineLimit(comment == nil ? 2 : 1)
-      }
-      if let comment {
-        Text(comment).font(.system(size: 14)).lineLimit(quote == nil ? 2 : 1)
+      if paragraph {
+        Text("段落批注").font(.callout.weight(.medium)).foregroundStyle(.secondary)
+        let bodyText = Text(verbatim: comment ?? "").font(.system(size: 15)).lineSpacing(4)
+        bodyText.lineLimit(expanded ? nil : 3)
+          .background {
+            bodyText.fixedSize(horizontal: false, vertical: true).hidden()
+              .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
+          }
+          .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+            if !expanded { limitedHeight = $0 }
+          }
+      } else {
+        if let quote {
+          HStack(spacing: 7) {
+            Circle().fill(tint.opacity(0.8)).frame(width: 6, height: 6)
+            Text(quote).font(.custom("Georgia", size: 18)).lineLimit(1)
+          }
+        }
+        if let comment {
+          Text(comment).font(.system(size: 14)).foregroundStyle(.secondary).lineLimit(1)
+        }
       }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
@@ -157,7 +185,9 @@ private struct NoteCard<Actions: View>: View {
           .frame(width: 24, height: 22).contentShape(Rectangle())
       }
       .menuStyle(.borderlessButton).menuIndicator(.hidden)
-      .fixedSize().accessibilityLabel("批注操作").help("批注操作")
+      .fixedSize().focused($menuFocused)
+      .opacity(over || menuFocused ? 1 : 0)
+      .accessibilityLabel("批注操作").help("批注操作")
 
     }
     .buttonStyle(.plain).foregroundStyle(.secondary).font(.callout)
@@ -174,13 +204,20 @@ private struct NoteCard<Actions: View>: View {
             preview
           }
         }
-        .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading).allowsHitTesting(false)
         if let source {
           Text(source).font(.caption).foregroundStyle(.secondary)
             .lineLimit(1).truncationMode(.middle)
         }
+        if paragraph && (expanded || fullHeight > limitedHeight + 1) && limitedHeight > 0 {
+          Button(expanded ? "收起" : "展开") {
+            withAnimation(reduced ? nil : Motion.layout) { expanded.toggle() }
+          }.buttonStyle(.plain).foregroundStyle(Color.sixBlue).font(.callout)
+        }
       }
-      .allowsHitTesting(false)
+      if starred {
+        Image(systemName: "star.fill").font(.caption).foregroundStyle(.orange).padding(.top, 4)
+      }
       controls
     }
     .padding(.leading, 14).padding(.trailing, 8).padding(.vertical, 10)
@@ -207,9 +244,21 @@ private struct NoteCard<Actions: View>: View {
         }
         .help(locate == nil ? "单击查看完整批注" : "双击查看完整批注")
     }
-    .background(Color.primary.opacity(0.032), in: RoundedRectangle(cornerRadius: 9))
-    .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Color.secondary.opacity(0.15))
+    .background {
+      RoundedRectangle(cornerRadius: 12)
+        .fill(paragraph ? tint.opacity(over ? 0.085 : 0.05) : Color.primary.opacity(over ? 0.047 : 0.018))
+        .overlay(alignment: .leading) {
+          if paragraph { Capsule().fill(tint.opacity(0.64)).frame(width: 3).padding(.vertical, 12) }
+        }
+        .shadow(color: .black.opacity(over ? 0.09 : 0), radius: 4, y: 2)
+    }
+    .overlay(RoundedRectangle(cornerRadius: 12)
+      .strokeBorder(highlighted ? Color.sixBlue.opacity(0.78) : Color.secondary.opacity(over ? 0.26 : 0.095),
+                    lineWidth: highlighted ? 1.5 : 1)
       .allowsHitTesting(false))
+    .onHover { over = $0 }
+    .animation(reduced ? nil : Motion.micro, value: over)
+    .animation(reduced ? nil : Motion.Fade.local.animation, value: highlighted)
     .contextMenu { actions() }
   }
 }

@@ -166,12 +166,6 @@ extension Home {
 }
 
 extension Home {
-  func progressLabel(_ item: Article) -> String {
-    let count = book.seen(item).count
-    if book.completed?.contains(item.id) == true { return "✓ 已完成" }
-    if count == 0 { return "未阅读" }
-    return "阅读中 · 浏览 \(count) / \(item.paragraphs.count) 段"
-  }
   func resize(_ step: Int) {
     let amount = step == 0 ? 24 : Int(pref.size) + step
     binding(\.points).wrappedValue = String(min(40,max(14,amount)))
@@ -211,31 +205,8 @@ extension Home {
         }.readingAction().disabled(neighbor(-1) == nil)
           .keyboardShortcut(.leftArrow, modifiers: [])
         Spacer()
-        VStack(spacing: 4) {
-          Text("第 \(index+1) / \(a.paragraphs.count) 段").monospacedDigit().foregroundStyle(.secondary)
-          if studying {
-            let seen = book.seen(a)
-            let marked = Set(book.notes.filter { $0.articleId == a.id }.map(\.index))
-            let dots = LazyHStack(spacing: 5) {
-              ForEach(a.paragraphs.indices, id: \.self) { i in
-                Circle().fill(i == index ? Color.sixBlue : .secondary.opacity(seen.contains(i) ? 0.8 : 0.22))
-                  .animation(reduceMotion ? nil : Motion.micro, value: i == index)
-                  .frame(width: 5, height: 5)
-                  .overlay { if marked.contains(i) { Circle().stroke(Color.orange).padding(-1.5) } }
-              }
-            }.padding(2).accessibilityHidden(true)
-            if a.paragraphs.count <= 24 {
-              dots.fixedSize().frame(height: 10)
-            } else {
-              ScrollViewReader { proxy in
-                ScrollView(.horizontal, showsIndicators: false) { dots }
-                  .frame(width: 240, height: 10)
-                  .allowsHitTesting(false)
-                  .onChange(of: index, initial: true) { _, i in proxy.scrollTo(i, anchor: .center) }
-              }.id(a.id)
-            }
-          }
-        }
+        let number = a.kind == "long" && index < 26 ? String(UnicodeScalar(65 + index)!) : "第 \(index+1) 段"
+        Text(number).monospacedDigit().foregroundStyle(.secondary)
         Spacer()
         if studying, index == a.paragraphs.count - 1, let nextArticle {
           Button("下一篇 ›") { choose(nextArticle, exam) }.readingAction()

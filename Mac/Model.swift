@@ -8,13 +8,37 @@ func label(_ exam: String) -> String {
   guard p.count == 3 else { return "示例与自选文章" }
   return "\(p[0]) 年 \(Int(p[1]) ?? 0) 月 · 第 \(p[2]) 套"
 }
+struct RestoredWord: Codable, Equatable {
+  let index: Int
+  let start: Int
+  let word: String
+}
+
 struct Article: Codable, Identifiable {
   var id = UUID().uuidString
   var title: String, source: String, paragraphs: [String], alsoIn: [String]?, pdf: String?,
     pages: [Int]?
+  var kind: String?
+  var answers: [RestoredWord]?
+  var chinese: String?
+  var category: String { kind ?? "reading" }
+  var rank: Int { ["reading", "long", "cloze", "translation"].firstIndex(of: category) ?? 4 }
+
+  func answerRanges(_ index: Int) -> [NSRange] {
+    guard let answers, paragraphs.indices.contains(index) else { return [] }
+    let text = paragraphs[index] as NSString
+    return answers.compactMap { answer in
+      let length = answer.word.utf16.count
+      guard answer.index == index, answer.start >= 0, length > 0,
+            answer.start <= text.length - length else { return nil }
+      let range = NSRange(location: answer.start, length: length)
+      return text.substring(with: range) == answer.word ? range : nil
+    }
+  }
+
   var exams: [String] {
     guard
-      id.range(of: "^cet6-[0-9]{4}-[0-9]{2}-[123]-reading-[12]$", options: .regularExpression)
+      id.range(of: "^cet6-[0-9]{4}-[0-9]{2}-[123]-(reading-[12]|long|cloze|translation)$", options: .regularExpression)
         != nil
     else { return [""] }
     return [String(id.dropFirst(5).prefix(9))] + (alsoIn ?? [])
@@ -89,6 +113,12 @@ struct Pref: Codable {
   var size: CGFloat { CGFloat(Int(points) ?? 24) }
   var spacing: CGFloat { lineHeight == "compact" ? 4 : lineHeight == "relaxed" ? 16 : 10 }
 }
+extension Array where Element == Note {
+  var readerCardOrder: [Note] {
+    filter { $0.type == "paragraph" } + filter { $0.type != "paragraph" }
+  }
+}
+
 struct Book: Codable {
   var starred: Set<String>?
   var collections: [ReviewSet]?
@@ -142,6 +172,11 @@ struct Book: Codable {
     b.cleanReviewReferences()
     return b
   }
+  mutating func addBundledArticles(_ library: Book) {
+    let known = Set(articles.map(\.id))
+    articles.append(contentsOf: library.articles.filter { $0.kind != nil && !known.contains($0.id) })
+  }
+
   mutating func merge(_ other: Book) throws {
     completed = (completed ?? []).union(other.completed ?? [])
     for a in other.articles {
@@ -252,7 +287,11 @@ extension Note {
   var practiceType: String { kindLabel == "句子" ? "sentence" : type }
 
   func context(in paragraph: String) -> String {
-    guard let range, let selected = Range(range, in: paragraph) else { return paragraph }
+    String(contextSlice(in: paragraph)).trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  func contextSlice(in paragraph: String) -> Substring {
+    guard let range, let selected = Range(range, in: paragraph) else { return paragraph[...] }
     var start = paragraph.startIndex
     var end = paragraph.endIndex
     paragraph.enumerateSubstrings(in: paragraph.startIndex..., options: [.bySentences, .substringNotRequired]) {
@@ -260,7 +299,7 @@ extension Note {
       if sentence.lowerBound <= selected.lowerBound { start = sentence.lowerBound }
       if sentence.upperBound >= selected.upperBound { end = sentence.upperBound; stop = true }
     }
-    return String(paragraph[start..<end]).trimmingCharacters(in: .whitespacesAndNewlines)
+    return paragraph[start..<end]
   }
 }
 

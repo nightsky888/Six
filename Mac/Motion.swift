@@ -4,10 +4,13 @@ enum Motion {
   static let microSeconds = 0.09
   static let micro = Animation.easeOut(duration: microSeconds)
   static let layout = Animation.smooth(duration: 0.21)
-  static let chrome = Animation.easeOut(duration: 0.16)
+  static let answer = Animation.smooth(duration: 0.22)
+  static let locate = Animation.easeInOut(duration: 0.24)
+  static let previewSwitchMS = 60
+  static let previewExit = 0.10
   static let glassExitMS = 180
   static let previewWaitMS = 200
-  static let scrollWaitMS = 550
+  static let scrollWaitMS = 380
 
   // Record the action in the same transaction as the content change.
   struct Burst {
@@ -54,12 +57,13 @@ private struct ContentFade<Value: Equatable>: ViewModifier {
 
 // An answer is removed synchronously when hidden, including mid-reveal.
 private struct Reveal: ViewModifier {
+  var delay: Double
   @Environment(\.accessibilityReduceMotion) private var reduced
   @State private var appeared = false
 
   func body(content: Content) -> some View {
     content.opacity(appeared || reduced ? 1 : 0)
-      .animation(reduced ? nil : Motion.Fade.local.animation, value: appeared)
+      .animation(reduced ? nil : Motion.Fade.local.animation.delay(delay), value: appeared)
       .onAppear { appeared = true }
   }
 }
@@ -74,8 +78,8 @@ private struct ReaderChrome: ViewModifier {
     let dim = scrolling && !reduced && !over && !focused
     content.focused($focused)
       .onHover { over = $0 }
-      .opacity(dim ? 0.55 : 1)
-      .animation(reduced || over || focused ? nil : Motion.chrome, value: dim)
+      .opacity(dim ? 0.64 : 1)
+      .animation(reduced || over || focused ? nil : .easeOut(duration: dim ? 0.13 : 0.23), value: dim)
   }
 }
 
@@ -83,6 +87,6 @@ extension View {
   func contentFade<Value: Equatable>(on value: Value, style: Motion.Fade = .local) -> some View {
     modifier(ContentFade(value: value, style: style))
   }
-  func revealOnAppear() -> some View { modifier(Reveal()) }
+  func revealOnAppear(delay: Double = 0) -> some View { modifier(Reveal(delay: delay)) }
   func readerChrome(scrolling: Bool) -> some View { modifier(ReaderChrome(scrolling: scrolling)) }
 }

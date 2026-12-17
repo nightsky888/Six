@@ -1,6 +1,11 @@
 import SwiftUI
 
 private struct ShelfTile<Actions: View>: View {
+  @FocusState private var menuFocused: Bool
+  private var accent: Color {
+    let colors: [Color] = [.blue, .teal, .indigo, .purple, .orange, .green]
+    return colors[group.id.utf8.reduce(0) { ($0 + Int($1)) % colors.count }]
+  }
   let group: ReviewSet
   let open: () -> Void
   @ViewBuilder let actions: () -> Actions
@@ -9,16 +14,17 @@ private struct ShelfTile<Actions: View>: View {
   var body: some View {
     Button(action: open) {
       VStack(alignment: .leading, spacing: 8) {
+        Image(systemName: "rectangle.stack").foregroundStyle(accent)
         Text(group.name).font(.system(size: 17,weight: .medium)).lineLimit(2)
         Text("\(group.ids.count) 条").foregroundStyle(.secondary)
       }.padding(18).frame(maxWidth: .infinity, minHeight: 114, alignment: .bottomLeading)
-        .background(Color.primary.opacity(over ? 0.07 : 0.035), in: RoundedRectangle(cornerRadius: 14))
+        .background(accent.opacity(over ? 0.125 : 0.065), in: RoundedRectangle(cornerRadius: 14))
         .contentShape(Rectangle())
     }.buttonStyle(.plain)
       .overlay(alignment: .topTrailing) {
         Menu(content: actions) { Image(systemName: "ellipsis").frame(width: 24,height: 22) }
           .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().padding(7)
-          .accessibilityLabel("复习集操作").opacity(over ? 1 : 0).allowsHitTesting(over)
+          .focused($menuFocused).accessibilityLabel("复习集操作").opacity(over || menuFocused ? 1 : 0)
       }
       .onHover { over = $0 }.animation(reduced ? nil : Motion.micro, value: over)
       .contextMenu(menuItems: actions)
@@ -164,15 +170,22 @@ extension Home {
           if !filters.query.isEmpty {
             Button { filters.query = "" } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain)
           }
-        }.padding(9).background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 9))
+        }.padding(.horizontal, 10).padding(.vertical, 7).background(.primary.opacity(0.032), in: RoundedRectangle(cornerRadius: 9))
         Button { showFilters.toggle() } label: {
           Label(filters.active ? "已筛选" : "筛选", systemImage: "line.3.horizontal.decrease.circle")
         }.foregroundStyle(filters.active ? Color.sixBlue : Color.primary)
-          .popover(isPresented: $showFilters) { FilterPanel(filter: $filters, book: book) }
+          .popover(isPresented: $showFilters) { FilterPanel(filter: $filters.animation(reduceMotion ? nil : Motion.layout), book: book) }
+      }
+      if filters.active {
+        FilterChips(filter: $filters.animation(reduceMotion ? nil : Motion.layout), book: book)
       }
       if matches.isEmpty {
         Text(book.notes.isEmpty ? "在精读中选中文字，添加第一条批注。" : "没有符合条件的批注")
           .foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.top, 40)
+        if filters.active || !filters.query.isEmpty {
+          Button("清除筛选和搜索") { filters = NoteFilters() }
+            .buttonStyle(.plain).foregroundStyle(Color.sixBlue).frame(maxWidth: .infinity)
+        }
       }
       rows(matches, in: nil, included: included)
       if multi {
@@ -213,45 +226,101 @@ extension Home {
     ScrollView {
       LazyVStack(spacing: 0) {
         ForEach(notes) { n in
-          HStack(spacing: 12) {
-            Button {
-              if multi {
-                if !checked.insert(n.id).inserted { checked.remove(n.id) }
-              } else { openNote(n) }
-            } label: {
-              HStack(spacing: 12) {
+          VStack(spacing: 0) {
+            ReviewRow { showActions in
+              Button {
                 if multi {
-                  Image(systemName: included.contains(n.id) || checked.contains(n.id) ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(included.contains(n.id) ? Color.secondary : Color.sixBlue)
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                  Text(n.quote ?? book.article(n.articleId).paragraphs[n.index])
-                    .font(.custom("Georgia",size: 18)).lineLimit(2)
-                  Text(n.body).foregroundStyle(.secondary).lineLimit(2)
-                }
-                Spacer()
-                if book.stars.contains(n.id) { Image(systemName: "star.fill").foregroundStyle(.orange) }
-                Text(included.contains(n.id) ? "已添加" : n.kindLabel).font(.callout).foregroundStyle(.secondary)
-              }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 15).contentShape(Rectangle())
-            }.buttonStyle(.plain).disabled(included.contains(n.id))
-            if !multi {
-              Menu { rowActions(n, group) } label: { Image(systemName: "ellipsis") }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("批注操作")
-            }
-          }.contextMenu { if !multi { rowActions(n, group) } }
-            .draggable(group.map { "six-note:" + $0.id + ":" + n.id } ?? (n.quote ?? n.body))
-            .dropDestination(for: String.self) { values, _ in
-              guard let group, let from = group.ids.firstIndex(where: { "six-note:" + group.id + ":" + $0 == values.first }),
-                    let to = group.ids.firstIndex(of: n.id), from != to else { return false }
-              change { b in b.editSet(group.id) { set in
-                let id = set.ids.remove(at: from)
-                set.ids.insert(id, at: to)
-              } }
-              return true
-            }
-          Divider()
+                  if !checked.insert(n.id).inserted { checked.remove(n.id) }
+                } else { openNote(n) }
+              } label: {
+                HStack(spacing: 12) {
+                  if multi {
+                    Image(systemName: included.contains(n.id) || checked.contains(n.id) ? "checkmark.circle.fill" : "circle")
+                      .foregroundStyle(included.contains(n.id) ? Color.secondary : Color.sixBlue)
+                  }
+                  Circle().fill(Color(nsColor: AnnotationTint(type: n.type).color)).frame(width: 6, height: 6)
+                  VStack(alignment: .leading, spacing: 6) {
+                    Text(n.quote ?? book.article(n.articleId).paragraphs[n.index])
+                      .font(.custom("Georgia",size: 18)).lineLimit(2)
+                    Text(n.body).foregroundStyle(.secondary).lineLimit(2)
+                  }
+                  Spacer()
+                  if book.stars.contains(n.id) { Image(systemName: "star.fill").foregroundStyle(.orange) }
+                  Text(included.contains(n.id) ? "已添加" : n.kindLabel).font(.callout).foregroundStyle(.secondary)
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 15).contentShape(Rectangle())
+              }.buttonStyle(.plain).disabled(included.contains(n.id))
+              if !multi {
+                Menu { rowActions(n, group) } label: { Image(systemName: "ellipsis") }
+                  .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("批注操作")
+                  .opacity(showActions ? 1 : 0)
+              }
+            }.contextMenu { if !multi { rowActions(n, group) } }
+              .draggable(group.map { "six-note:" + $0.id + ":" + n.id } ?? (n.quote ?? n.body))
+              .dropDestination(for: String.self) { values, _ in
+                guard let group, let from = group.ids.firstIndex(where: { "six-note:" + group.id + ":" + $0 == values.first }),
+                      let to = group.ids.firstIndex(of: n.id), from != to else { return false }
+                change { b in b.editSet(group.id) { set in
+                  let id = set.ids.remove(at: from)
+                  set.ids.insert(id, at: to)
+                } }
+                return true
+              }
+            Divider()
+          }
+          .transition(reduceMotion ? .identity : .opacity)
         }
       }.padding(.horizontal, 3)
+        .animation(reduceMotion ? nil : Motion.layout, value: group?.ids)
     }
+  }
+}
+
+private struct ReviewRow<Content: View>: View {
+  @State private var over = false
+  @FocusState private var focused: Bool
+  @Environment(\.accessibilityReduceMotion) private var reduced
+  @ViewBuilder let content: (Bool) -> Content
+  var body: some View {
+    HStack(spacing: 12) { content(over || focused) }
+      .focused($focused).onHover { over = $0 }
+      .animation(reduced ? nil : Motion.micro, value: over)
+  }
+}
+
+private struct FilterChips: View {
+  @Binding var filter: NoteFilters
+  let book: Book
+
+  private func chip(_ title: String, remove: @escaping () -> Void) -> some View {
+    Button(action: remove) {
+      HStack(spacing: 5) {
+        Text(title).lineLimit(1).truncationMode(.middle)
+        Image(systemName: "xmark").font(.system(size: 9, weight: .medium))
+      }.font(.callout).padding(.horizontal, 9).padding(.vertical, 4)
+        .background(Color.sixBlue.opacity(0.08), in: Capsule())
+    }.buttonStyle(.plain).help("移除 " + title).accessibilityLabel("移除 " + title)
+  }
+  private func choices(_ values: Binding<Set<String>>, title: @escaping (String) -> String) -> some View {
+    ForEach(values.wrappedValue.sorted(), id: \.self) { value in
+      chip(title(value)) { values.wrappedValue.remove(value) }
+    }
+  }
+  var body: some View {
+    ScrollView(.horizontal) {
+      HStack(spacing: 6) {
+        if filter.starsOnly { chip("仅星标") { filter.starsOnly = false } }
+        choices($filter.types) { kinds[$0] ?? "句子" }
+        choices($filter.years) { $0 + " 年" }
+        choices($filter.exams, title: label)
+        choices($filter.articles) { book.article($0).title }
+        if filter.period != 0 {
+          let range = filter.start.formatted(date: .numeric, time: .omitted) + " – " + filter.end.formatted(date: .numeric, time: .omitted)
+          chip(filter.period == 1 ? "今天" : filter.period == 2 ? "最近七天" : range) { filter.period = 0 }
+        }
+        if filter.sorting != 0 {
+          chip(filter.sorting == 1 ? "最近更新" : "原文顺序") { filter.sorting = 0 }
+        }
+      }
+    }.scrollIndicators(.never).fixedSize(horizontal: false, vertical: true)
   }
 }

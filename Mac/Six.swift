@@ -8,7 +8,7 @@ extension Color {
 
 @main struct Six: App {
   var body: some Scene {
-    Window("Six", id: "main") { Home().tint(.sixBlue).frame(minWidth: 900, minHeight: 600) }.defaultSize(
+    Window("Six", id: "main") { Home().scrollIndicators(.never).tint(.sixBlue).frame(minWidth: 900, minHeight: 600) }.defaultSize(
       width: 1210, height: 790
     ).windowToolbarStyle(.unified).commands {
       CommandGroup(replacing: .newItem) {}
@@ -21,6 +21,8 @@ struct Home: View {
   @Environment(\.accessibilityReduceMotion) var reduceMotion
   @Environment(\.undoManager) var undoManager
   @State var undoHistory: [DeletedNote] = []
+  @State private var completionID: UUID?
+  @State private var locateEvent: UUID?
   @State var toast: DeletedNote?
   @State var columns = NavigationSplitViewVisibility.all
   @State var droppedTitle = ""
@@ -29,7 +31,7 @@ struct Home: View {
   @State var scrolling = false
   @State private var didEnter = false
   @State private var highlightEvent: UUID?
-  @State private var highlightFading = false
+  @State private(set) var highlightFading = false
   @State var round: PracticeRound?
   @State private var sourceNote: Note?
   private static let coverDuration = 0.38
@@ -74,6 +76,8 @@ struct Home: View {
   @State private var paragraphChange = Motion.Burst()
   @State var reviewPlace: Place?
   @State var choosing = false
+  @State private var category = "all"
+  @State private var showChinese = false
   var pref: Pref { book.preferences ?? Pref() }
   var a: Article { book.article(reviewPlace?.articleId ?? book.current) }
   var exam: String {
@@ -86,12 +90,12 @@ struct Home: View {
   }
   var notes: [Note] {
     let id = a.id, paragraph = index
-    return book.notes.filter { $0.articleId == id && $0.index == paragraph }
+    return book.notes.filter { $0.articleId == id && $0.index == paragraph }.readerCardOrder
   }
   var exams: [String] { Array(Set(book.articles.flatMap(\.exams))).sorted(by: >) }
   func articles(_ e: String) -> [Article] {
     let items = book.articles.filter { $0.exams.contains(e) }
-    return e.isEmpty ? items : items.sorted { $0.id < $1.id }
+    return e.isEmpty ? items : items.sorted { ($0.rank, $0.id) < ($1.rank, $1.id) }
   }
   func commit(_ next: Book) {
     guard !locked else {
@@ -210,7 +214,7 @@ struct Home: View {
             ToolbarSpacer(.fixed, placement: .primaryAction)
           }
           ToolbarItem(placement: .primaryAction) {
-            StarControl(on: book.stars.contains(id)) { setStar(id, $0) }
+            StarControl(on: book.stars.contains(id)) { setStar(id, $0) }.id(id)
           }
         }
       }
@@ -221,7 +225,7 @@ struct Home: View {
       ZStack {
         if let round {
           PracticeView(book: book, round: round, update: { self.round = $0 }, star: setStar,
-                       leave: { self.round = nil })
+                       leave: { self.round = nil }, complete: { self.round = nil; completionID = UUID() })
             .padding(.top, 48)
             .background(Color(nsColor: .textBackgroundColor))
             .transition(reduceMotion ? .opacity : .move(edge: .bottom))
@@ -235,6 +239,22 @@ struct Home: View {
           : .smooth(duration: Self.coverDuration).delay(round == nil ? 0 : 0.05),
         value: round != nil)
     }
+    .overlay(alignment: .bottom) {
+      if let completionID, round == nil {
+        Label("本轮复习完成", systemImage: "checkmark.circle.fill")
+          .padding(.horizontal, 16).padding(.vertical, 10).background(.regularMaterial, in: Capsule())
+          .padding(.bottom, 26).allowsHitTesting(false)
+          .transition(.opacity)
+          .task(id: completionID) {
+            do { try await Task.sleep(for: .seconds(1.6)) } catch { return }
+            self.completionID = nil
+          }
+      }
+    }
+    .animation(reduceMotion ? nil : Motion.Fade.local.animation, value: completionID)
+    .onChange(of: a.id) { showChinese = false }
+    .onChange(of: tab) { completionID = nil }
+    .onChange(of: round != nil) { if round != nil { completionID = nil } }
     .overlay(alignment: .bottom) { if studying { undoToast } }
     .task {
       guard !didEnter else { return }
@@ -265,7 +285,11 @@ struct Home: View {
       guard !loaded else { return }
       loaded = true
       if FileManager.default.fileExists(atPath: local.path) {
-        do { book = try Book.read(local) } catch {
+        do {
+          var saved = try Book.read(local)
+          saved.addBundledArticles(book)
+          book = saved
+        } catch {
           locked = true
           self.error = "无法读取 \(local.path)，已保护原文件。"
         }
@@ -346,7 +370,9 @@ struct Home: View {
         selection: Binding(
           get: { exam },
           set: { e in
-            if let item = articles(e).first {
+            let options = articles(e)
+            if let item = options.first(where: { category == "all" || $0.category == category }) ?? options.first {
+              if category != "all" && item.category != category { category = "all" }
               choose(item, e)
             }
           })
@@ -355,27 +381,32 @@ struct Home: View {
           Text(label(e)).tag(e)
         }
       }.labelsHidden().frame(maxWidth: .infinity)
-      Label("文章", systemImage: "book").font(.headline)
+      Picker("题型", selection: $category) {
+        Text("全部文章").tag("all")
+        if !exam.isEmpty || articles(exam).contains(where: { $0.kind != nil }) {
+          Text("仔细阅读").tag("reading")
+          Text("长篇阅读").tag("long")
+          Text("选词填空").tag("cloze")
+          Text("翻译").tag("translation")
+        }
+      }
       ScrollView {
         VStack(spacing: 8) {
-          ForEach(articles(exam)) { item in
+          ForEach(articles(exam).filter { category == "all" || $0.category == category }) { item in
             Button {
               tab = 0
               choose(item, exam)
               choosing = false
             } label: {
-              VStack(alignment: .leading, spacing: 7) {
-                Text(item.title).fontWeight(.medium).lineLimit(2)
-                Text(progressLabel(item)).font(.caption)
-                  .foregroundStyle(.secondary)
-              }.padding(12).frame(maxWidth: .infinity, alignment: .leading).background(
+              Text(item.title).fontWeight(.medium).lineLimit(2)
+                .padding(12).frame(maxWidth: .infinity, alignment: .leading).background(
                 item.id == a.id ? Color.sixBlue.opacity(0.13) : .clear,
                 in: RoundedRectangle(cornerRadius: 14)
               ).contentShape(Rectangle())
             }.buttonStyle(.plain)
           }
         }
-      }
+      }.scrollIndicators(.never)
       if let p = book.resume, book.article(p.articleId).id == p.articleId {
         Button {
           tab = 0
@@ -392,8 +423,24 @@ struct Home: View {
     }.padding(18).frame(minWidth: 220, idealWidth: 230, maxWidth: 250, maxHeight: .infinity)
       .background(.thinMaterial)
   }
+  private func readerCard(_ n: Note) -> some View {
+    card(n, false) {
+      highlight(n)
+      locateEvent = highlightEvent
+    }.id(n.id)
+    .onHover { over in
+      guard studying else { return }
+      if over { hovered = n.id }
+      else if hovered == n.id { hovered = "" }
+    }
+    .onDisappear { if hovered == n.id { hovered = "" } }
+    .transition(reduceMotion ? .identity : .opacity.animation(Motion.Fade.local.animation))
+  }
+
   var reader: some View {
-    VStack(spacing: 20) {
+    let notes = self.notes
+    let inline = notes.filter { $0.type != "paragraph" }
+    return VStack(spacing: 16) {
       HStack(spacing: 12) {
         if reviewPlace != nil {
           Button {
@@ -407,29 +454,46 @@ struct Home: View {
           Divider().frame(height: 12)
         }
         Button {
+          category = "all"
           choosing.toggle()
         } label: {
-          HStack(spacing: 5) {
-            Text((exam == a.exams[0] ? a.source : label(exam)) + "  ·  " + a.title).lineLimit(1).contentFade(on: a.id)
-            Image(systemName: "chevron.down").font(.caption2)
-          }
+          VStack(alignment: .leading, spacing: 4) {
+            Text(exam == a.exams[0] ? a.source : label(exam)).font(.caption).lineLimit(1)
+            HStack(spacing: 6) {
+              Text(a.title).font(.system(size: 17, weight: .medium)).foregroundStyle(Color.primary).lineLimit(1)
+              Image(systemName: "chevron.down").font(.caption2)
+            }
+          }.contentFade(on: a.id)
         }
         .buttonStyle(ReadingButtonStyle())
         .help("选择试卷和文章")
         .accessibilityHint("打开试卷与文章列表")
         .popover(isPresented: $choosing, arrowEdge: .bottom) {
-          sidebar.frame(width: 250, height: 410)
+          sidebar.frame(width: 250, height: 470)
             .foregroundStyle(.primary).font(.body).controlSize(.regular)
         }
         Spacer()
+        if a.kind == "cloze" {
+          Label("下划线为原题答案", systemImage: "underline").font(.caption).fixedSize()
+        }
+        if a.kind == "translation" {
+          Text("英文参考译文").font(.caption).fixedSize()
+        }
       }.font(.callout).foregroundStyle(.secondary).controlSize(.small)
       .readerChrome(scrolling: scrolling)
       GeometryReader { area in
         ScrollViewReader { proxy in
           ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
+            VStack(alignment: .leading, spacing: 12) {
+              if let chinese = a.chinese {
+                DisclosureGroup("中文原文", isExpanded: $showChinese) {
+                  Text(verbatim: chinese).font(.system(size: min(22, max(15, pref.size * 0.75))))
+                    .lineSpacing(6).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 10)
+                }.padding(.horizontal, Paragraph.gutter)
+              }
               Paragraph(
-                text: a.paragraphs[index], pref: pref, notes: notes, active: hovered.isEmpty ? active : hovered,
+                answerRanges: a.answerRanges(index), locateEvent: locateEvent, text: a.paragraphs[index], pref: pref, notes: notes, active: hovered.isEmpty ? active : hovered,
                 preview: studying, hovering: !hovered.isEmpty,
                 selecting: picked != nil && editing == nil,
                 highlightEvent: highlightEvent, highlightFading: highlightFading,
@@ -446,7 +510,10 @@ struct Home: View {
                   }
                   if let hit = hits.first(where: { $0.id != active }) ?? hits.first {
                     highlight(hit)
-                    DispatchQueue.main.async { if active == hit.id { proxy.scrollTo(hit.id) } }
+                    DispatchQueue.main.async {
+                      guard active == hit.id else { return }
+                      withAnimation(reduceMotion ? nil : Motion.locate) { proxy.scrollTo(hit.id) }
+                    }
                   } else {
                     dismissHighlight()
                   }
@@ -455,17 +522,18 @@ struct Home: View {
                 }
               }
               .frame(width: max(1, area.size.width))
-              .id("passage")
-              HStack(spacing: 18) {
+              .padding(.bottom, 14).id("passage")
+              HStack(spacing: 10) {
                 if !notes.isEmpty {
                   Label("批注 · \(notes.count)", systemImage: "square.grid.2x2")
                 }
+                Spacer(minLength: 4)
                 Button {
                   editing = Note(
                     articleId: a.id, index: index, type: "paragraph", start: nil, end: nil,
                     quote: nil)
                 } label: {
-                  Label("段落批注", systemImage: "plus")
+                  Label("段落批注", systemImage: "plus").fixedSize()
                 }
                 if let n = picked {
                   Divider().frame(height: 13)
@@ -477,19 +545,10 @@ struct Home: View {
               }.font(.callout).buttonStyle(ReadingButtonStyle()).foregroundStyle(.secondary)
                 .padding(.horizontal, Paragraph.gutter)
               if !notes.isEmpty {
-                NoteGrid {
-                  ForEach(notes) { n in
-                    card(n, false) {
-                      highlight(n)
-                      proxy.scrollTo("passage")
-                    }.id(n.id)
-                    .onHover { over in
-                      guard studying else { return }
-                      if over { hovered = n.id }
-                      else if hovered == n.id { hovered = "" }
-                    }
-                    .onDisappear { if hovered == n.id { hovered = "" } }
-                    .transition(reduceMotion ? .identity : .opacity.animation(Motion.Fade.local.animation))
+                VStack(spacing: 12) {
+                  ForEach(notes.filter { $0.type == "paragraph" }) { readerCard($0) }
+                  if !inline.isEmpty {
+                    NoteGrid { ForEach(inline) { readerCard($0) } }
                   }
                 }
                 .transition(reduceMotion ? .identity : .opacity.animation(Motion.Fade.local.animation))
@@ -501,12 +560,12 @@ struct Home: View {
             .padding(.top, 18).padding(.bottom, 20)
             .frame(maxWidth: .infinity, minHeight: area.size.height, alignment: .topLeading)
             .background { highlightDismissArea }
-          }.scrollIndicators(.hidden, axes: .vertical)
+          }.scrollIndicators(.never)
         }
       }.id("\(a.id)-\(index)-\(studying)")
       .contentFade(on: paragraphChange.pulse)
       readingFooter.readerChrome(scrolling: scrolling)
-    }.frame(maxWidth: 820).padding(.horizontal, 40).padding(.vertical, 30)
+    }.frame(maxWidth: min(900, max(620, pref.size * 34))).padding(.horizontal, 36).padding(.vertical, 24)
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .background { highlightDismissArea }
       .background {

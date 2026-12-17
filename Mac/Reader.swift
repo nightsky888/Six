@@ -41,6 +41,7 @@ private struct NoteTipContent: View {
 class Passage: NSTextView {
   fileprivate struct Formatting: Equatable {
     let size, spacing: CGFloat
+    let answerRanges: [NSRange]
     let notes: [Note]
     let selected: String?
     let style: Pref.HighlightStyle
@@ -74,12 +75,26 @@ class Passage: NSTextView {
     addTrackingArea(area)
     tracking = area
   }
-  func hidePreview() {
+  private var warmUntil = -TimeInterval.infinity
+  private func retireTip(animated: Bool) {
+    guard let old = tip else { return }
+    tip = nil
+    guard animated, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+      old.removeFromSuperview()
+      return
+    }
+    NSAnimationContext.runAnimationGroup { context in
+      context.duration = Motion.previewExit
+      old.animator().alphaValue = 0
+    } completionHandler: { old.removeFromSuperview() }
+  }
+  func hidePreview(animated: Bool = false) {
     pending?.cancel()
     pending = nil
     hoverID = nil
-    tip?.removeFromSuperview()
-    tip = nil
+    if !animated { warmUntil = 0 }
+    else if tip != nil { warmUntil = CACurrentMediaTime() + 0.18 }
+    retireTip(animated: animated)
     if let dismissal { NSEvent.removeMonitor(dismissal); self.dismissal = nil }
   }
   override func viewWillMove(toWindow newWindow: NSWindow?) {
@@ -96,18 +111,19 @@ class Passage: NSTextView {
   @objc private func windowInactive() { hidePreview() }
   override func mouseExited(with event: NSEvent) {
     super.mouseExited(with: event)
-    if event.trackingArea === tracking { hidePreview() }
+    if event.trackingArea === tracking { hidePreview(animated: true) }
   }
   override func mouseMoved(with event: NSEvent) {
     super.mouseMoved(with: event)
     guard reading else { return }
     let hit = noteAt(convert(event.locationInWindow, from: nil))
     guard hit?.id != hoverID else { return }
-    hidePreview()
-    guard let hit else { return }
+    pending?.cancel()
+    guard let hit else { hidePreview(animated: true); return }
+    let delay = tip != nil || CACurrentMediaTime() < warmUntil ? Motion.previewSwitchMS : Motion.previewWaitMS
     hoverID = hit.id
     pending = Task { @MainActor [weak self] in
-      do { try await Task.sleep(for: .milliseconds(Motion.previewWaitMS)) } catch { return }
+      do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
       self?.displayPreview(hit)
     }
   }
@@ -126,6 +142,7 @@ class Passage: NSTextView {
     view.frame = NSRect(origin: NSPoint(x: x, y: y), size: size)
     let fade = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     view.alphaValue = fade ? 0 : 1
+    retireTip(animated: true)
     root.addSubview(view, positioned: .above, relativeTo: nil)
     if fade {
       NSAnimationContext.runAnimationGroup { context in
@@ -135,6 +152,7 @@ class Passage: NSTextView {
       }
     }
     tip = view
+    guard dismissal == nil else { return }
     dismissal = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .keyDown, .leftMouseDown,
                                                              .rightMouseDown]) { [weak self] event in
       self?.hidePreview()
@@ -179,6 +197,47 @@ class Passage: NSTextView {
     button.frame = NSRect(x: x, y: y, width: 30, height: 28)
     addSubview(button)
     addButton = button
+  }
+  private var locateTask: Task<Void, Never>?
+  fileprivate var lastLocate: UUID?
+  fileprivate func revealText(_ range: NSRange?) {
+    locateTask?.cancel()
+    guard let scroll = enclosingScrollView, let doc = scroll.documentView,
+          let manager = layoutManager, let container = textContainer else { return }
+    let clip = scroll.contentView
+    var box = bounds
+    if let range {
+      let glyphs = manager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+      box = manager.boundingRect(forGlyphRange: glyphs, in: container)
+        .offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
+    }
+    let rect = convert(box, to: doc)
+    let visible = scroll.documentVisibleRect
+    guard !visible.contains(rect), visible.height > 0 else { return }
+    var destination = clip.bounds
+    destination.origin.y += rect.height < visible.height
+      ? rect.midY - visible.midY : rect.minY - visible.minY
+    let point = clip.constrainBoundsRect(destination).origin
+    if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+      clip.scroll(to: point)
+    } else {
+      // Advance the clip view directly so SwiftUI also sees intermediate offsets.
+      let start = clip.bounds.origin
+      let began = CACurrentMediaTime()
+      let event = lastLocate
+      locateTask = Task { @MainActor [weak self, weak clip] in
+        var previous = start
+        while !Task.isCancelled, let self, let clip, self.lastLocate == event,
+              self.enclosingScrollView?.contentView === clip, clip.bounds.origin == previous {
+          let t = min(1, (CACurrentMediaTime() - began) / 0.24)
+          let eased = t * t * (3 - 2 * t)
+          clip.scroll(to: NSPoint(x: start.x, y: start.y + (point.y - start.y) * eased))
+          previous = clip.bounds.origin
+          if t >= 1 { break }
+          do { try await Task.sleep(for: .milliseconds(8)) } catch { return }
+        }
+      }
+    }
   }
   private var target: NSRange?
   private var tint: AnnotationTint?
@@ -237,8 +296,16 @@ class Passage: NSTextView {
     effect?.removeFromSuperview()
     let next = PassageGlass(frame: bounds, rects: rects, manager: manager,
                             glyphs: glyphs, origin: origin, tint: tint)
+    let entering = effect == nil && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     effect = next
+    next.alphaValue = entering ? 0 : 1
     addSubview(next)
+    if entering {
+      NSAnimationContext.runAnimationGroup { context in
+        context.duration = Motion.Fade.local.duration
+        next.animator().alphaValue = 1
+      }
+    }
   }
   override func keyDown(with event: NSEvent) {
     hideSelectionButton()
@@ -331,6 +398,8 @@ private final class PassageGlassInk: NSView {
 
 struct Paragraph: NSViewRepresentable {
   var practicing = false
+  var answerRanges: [NSRange] = []
+  var locateEvent: UUID? = nil
   // Reserve drawing space around the glyphs without changing their line width.
   static let gutter: CGFloat = 8
   private static let verticalInset: CGFloat = 5
@@ -359,12 +428,19 @@ struct Paragraph: NSViewRepresentable {
     v.inlineNotes = (preview || practicing) ? notes.filter { $0.type != "paragraph" } : []
     if !selecting { v.hideSelectionButton() }
     let selected = highlightEvent == nil && !hovering ? nil : notes.first { $0.id == active }
-    let formatting = Passage.Formatting(size: pref.size, spacing: pref.spacing, notes: notes,
+    let formatting = Passage.Formatting(size: pref.size, spacing: pref.spacing, answerRanges: answerRanges, notes: notes,
                                         selected: selected?.id, style: pref.highlightStyle)
     // Selection callbacks and glass lifetime can change without changing the glyphs.
     if v.formatting != formatting || !v.string.utf8.elementsEqual(text.utf8) {
       updateText(v, selected: selected)
       v.formatting = formatting
+    }
+    if let event = locateEvent, event == highlightEvent, event != v.lastLocate, let selected {
+      v.lastLocate = event
+      DispatchQueue.main.async { [weak v] in
+        guard let v, v.lastLocate == event, v.formatting?.selected == selected.id else { return }
+        v.revealText(selected.range)
+      }
     }
     let glass = pref.highlightStyle == .glass && (hovering || !highlightFading) ? selected : nil
     let range = glass.map { $0.range ?? NSRange(location: 0, length: v.textStorage?.length ?? 0) }
@@ -392,6 +468,10 @@ struct Paragraph: NSViewRepresentable {
         let tint = AnnotationTint(type: n.type)
         s.addAttribute(.backgroundColor, value: tint.color.withAlphaComponent(0.14), range: range)
       }
+    }
+    for range in answerRanges where range.location >= 0 && NSMaxRange(range) <= s.length {
+      s.addAttributes([.underlineStyle: NSUnderlineStyle.single.rawValue,
+                       .underlineColor: NSColor.systemBlue], range: range)
     }
     if v.textStorage?.isEqual(to: s) != true {
       let previous = v.selectedRange()

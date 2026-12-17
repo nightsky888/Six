@@ -9,6 +9,49 @@
         "Every morning, Lena walked past the same small garden on her way to the library. One day, she stopped to read a wooden sign beside the gate. It listed the plants in bloom and invited visitors to notice their colors. Although her route had not changed, the next few minutes felt different.",
         "At the library, she tried the same idea with a difficult article. After each paragraph, she wrote down one expression and what it meant in context. The notes were short enough to review later, but specific enough to take her back to the sentence that had puzzled her."
       ]
+    },
+    {
+      "id": "sample-long",
+      "kind": "long",
+      "title": "长篇阅读 · The Library of Things",
+      "source": "原创示例文章",
+      "paragraphs": [
+        "The first thing that disappeared from our new library was a ladder. It returned on Thursday with a small paper tag tied to the top rung. Someone had written, “The swallows have a roof again.”",
+        "The library lends tools as well as books. People who live in small flats can borrow a drill for an afternoon or a sewing machine for a week. A volunteer checks each item before it goes back on the shelf.",
+        "The tags started with the ladder. By winter the sewing machine had a list of school costumes pinned to its cover, and the drill had helped hang a dozen pictures. Borrowers began to leave tips for whoever came next.",
+        "On Saturday I borrowed a pair of binoculars. I knew exactly where to look for the swallows."
+      ]
+    },
+    {
+      "id": "sample-cloze",
+      "kind": "cloze",
+      "title": "选词填空 · The Garden Gate",
+      "source": "原创示例文章",
+      "paragraphs": [
+        "At dusk, the garden gate was hard to find. Lena painted the handle white so that it would reflect the light from the street."
+      ],
+      "answers": [
+        {
+          "index": 0,
+          "start": 3,
+          "word": "dusk"
+        },
+        {
+          "index": 0,
+          "start": 90,
+          "word": "reflect"
+        }
+      ]
+    },
+    {
+      "id": "sample-translation",
+      "kind": "translation",
+      "title": "翻译 · A Quiet Crossing",
+      "source": "原创示例文章",
+      "paragraphs": [
+        "On rainy days, the ferryman keeps a stack of old newspapers by the door. Passengers use them to dry the seats before sitting down."
+      ],
+      "chinese": "下雨天，摆渡人会在门边放一摞旧报纸。乘客坐下前会用报纸把座位擦干。"
     }
   ],
   "notes": [],

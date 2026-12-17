@@ -2,7 +2,7 @@ import Foundation
 import PDFKit
 
 var book = try Book.read(URL(fileURLWithPath: "examples/library.json"))
-precondition(book.notes.isEmpty && book.articles.count == 1)
+precondition(book.notes.isEmpty && book.articles.count == 4)
 let article = book.article(book.current)
 let text = article.paragraphs[0] as NSString
 var note = selection(article, 0, text.range(of: "morning"))!
@@ -48,3 +48,17 @@ precondition(restored.sets.first?.name == group.name && restored.stars == [secon
 restored.collections = []
 precondition(restored.notes.count == 3)
 print("PASS: review sets, stars, filters, card and passage practice, backup and undo")
+
+var previous = book
+previous.articles = [article]
+previous.addBundledArticles(book)
+previous.addBundledArticles(book)
+precondition(previous.articles.map(\.id) == book.articles.map(\.id))
+precondition(previous.notes == book.notes)
+precondition(previous.articles.map(\.category) == ["reading", "long", "cloze", "translation"])
+let cloze = previous.article("sample-cloze")
+let answers = cloze.answerRanges(0).map { selection(cloze, 0, $0)?.quote }
+precondition(answers == ["dusk", "reflect"])
+precondition(previous.article("sample-translation").chinese?.isEmpty == false)
+precondition([note, paragraph, second].readerCardOrder == [paragraph, note, second])
+print("PASS: article upgrade, category filters, restored words, translation and note order")

@@ -4,11 +4,18 @@ struct StarControl: View {
   let on: Bool
   let update: (Bool) -> Void
   var body: some View {
-    Button { update(!on) } label: {
+    let disabled = reduced
+    return Button { update(!on) } label: {
       Image(systemName: on ? "star.fill" : "star")
         .font(.system(size: 16)).foregroundStyle(on ? Color.orange : Color.secondary)
         .contentTransition(.opacity)
         .animation(reduced ? nil : Motion.micro, value: on)
+        .keyframeAnimator(initialValue: CGFloat(1), trigger: on) { icon, scale in
+          icon.scaleEffect(disabled ? 1 : scale)
+        } keyframes: { _ in
+          CubicKeyframe(on ? 1.16 : 0.95, duration: 0.09)
+          CubicKeyframe(1, duration: on ? 0.16 : 0.10)
+        }
         .frame(width: 28, height: 28).contentShape(Rectangle())
     }.buttonStyle(.plain).accessibilityLabel(on ? "取消星标" : "添加星标")
       .help(on ? "取消星标" : "添加星标")
