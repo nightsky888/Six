@@ -84,6 +84,8 @@ struct ReadingButtonStyle: ButtonStyle {
         .background(Color.primary.opacity(pressed ? 0.13 : over ? 0.07 : 0),
                     in: RoundedRectangle(cornerRadius: 6))
         .animation(reduced || pressed ? nil : Motion.micro, value: over)
+        .scaleEffect(pressed && !reduced ? 0.97 : 1)
+        .animation(reduced ? nil : (pressed ? Motion.micro : Motion.rebound), value: pressed)
         .contentShape(Rectangle()).onHover { over = $0 }
     }
   }

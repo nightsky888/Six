@@ -241,10 +241,12 @@ struct Home: View {
     }
     .overlay(alignment: .bottom) {
       if let completionID, round == nil {
-        Label("本轮复习完成", systemImage: "checkmark.circle.fill")
+        Label { Text("本轮复习完成") } icon: { CompletionMark() }
           .padding(.horizontal, 16).padding(.vertical, 10).background(.regularMaterial, in: Capsule())
           .padding(.bottom, 26).allowsHitTesting(false)
-          .transition(.opacity)
+          .transition(reduceMotion ? .identity : .asymmetric(
+            insertion: .scale(scale: 0.94).combined(with: .offset(y: 7)).combined(with: .opacity)
+              .animation(Motion.rebound), removal: .opacity))
           .task(id: completionID) {
             do { try await Task.sleep(for: .seconds(1.6)) } catch { return }
             self.completionID = nil
@@ -462,6 +464,8 @@ struct Home: View {
             HStack(spacing: 6) {
               Text(a.title).font(.system(size: 17, weight: .medium)).foregroundStyle(Color.primary).lineLimit(1)
               Image(systemName: "chevron.down").font(.caption2)
+                .rotationEffect(.degrees(choosing ? 180 : 0))
+                .animation(reduceMotion ? nil : Motion.rebound, value: choosing)
             }
           }.contentFade(on: a.id)
         }

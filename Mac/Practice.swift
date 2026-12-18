@@ -110,13 +110,13 @@ struct PracticeView: View {
 
       }.font(.callout).foregroundStyle(.secondary)
       NoteGrid {
-        ForEach(current) { n in
+        ForEach(Array(current.enumerated()), id: \.element.id) { position, n in
           HStack(alignment: .top, spacing: 4) {
             Button { toggle(n) } label: {
               VStack(alignment: .leading, spacing: 8) {
                 Text(n.quote ?? "段落批注").font(.headline).fixedSize(horizontal: false, vertical: true)
                 if revealed.contains(n.id) {
-                  Text(n.body).font(.system(size: 15)).lineSpacing(3).fixedSize(horizontal: false, vertical: true).revealOnAppear(delay: 0.045).transition(.identity)
+                  Text(n.body).font(.system(size: 15)).lineSpacing(3).fixedSize(horizontal: false, vertical: true).revealOnAppear(delay: allVisible ? 0.025 * Double(min(position, 4)) : 0).transition(.identity)
                 } else {
                   Text("点击查看批注").foregroundStyle(.secondary).font(.callout).transition(.identity)
                 }

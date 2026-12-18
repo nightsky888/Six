@@ -57,14 +57,7 @@ struct PageNavigation: View {
       selection = index
     } label: {
       HStack(spacing: 7) {
-        Group {
-          if index == 2 {
-            Image(systemName: "gearshape").font(.system(size: 15))
-          } else {
-            SixGlyph(kind: index)
-              .stroke(style: StrokeStyle(lineWidth: contrast == .increased ? 1.35 : 1, lineCap: .round, lineJoin: .round))
-          }
-        }
+        NavigationGlyph(index: index, selected: selected, weight: contrast == .increased ? 1.35 : 1)
         .foregroundStyle(selected ? Color.white : .sixBlue)
         .frame(width: 18, height: 18).accessibilityHidden(true)
         Text(title).fontWeight(selected ? .semibold : .regular)

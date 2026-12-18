@@ -1,6 +1,7 @@
 import SwiftUI
 struct StarControl: View {
   @Environment(\.accessibilityReduceMotion) private var reduced
+  @State private var celebrated = false
   let on: Bool
   let update: (Bool) -> Void
   var body: some View {
@@ -16,6 +17,10 @@ struct StarControl: View {
           CubicKeyframe(on ? 1.16 : 0.95, duration: 0.09)
           CubicKeyframe(1, duration: on ? 0.16 : 0.10)
         }
+        .overlay {
+          if on && !disabled && celebrated { StarRays().transition(.identity) }
+        }
+        .onChange(of: on) { celebrated = $1 }
         .frame(width: 28, height: 28).contentShape(Rectangle())
     }.buttonStyle(.plain).accessibilityLabel(on ? "取消星标" : "添加星标")
       .help(on ? "取消星标" : "添加星标")

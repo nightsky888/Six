@@ -21,7 +21,7 @@ cat > "$contents/Info.plist" <<'PLIST'
 <key>CFBundleName</key><string>Six</string>
 <key>CFBundleIconFile</key><string>Six</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>2</string>
+<key>CFBundleVersion</key><string>3</string>
 <key>CFBundleShortVersionString</key><string>1.1</string>
 <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>

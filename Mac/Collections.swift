@@ -15,10 +15,17 @@ private struct ShelfTile<Actions: View>: View {
     Button(action: open) {
       VStack(alignment: .leading, spacing: 8) {
         Image(systemName: "rectangle.stack").foregroundStyle(accent)
+          .rotationEffect(.degrees(over && !reduced ? -8 : 0))
+          .scaleEffect(over && !reduced ? 1.12 : 1)
+          .animation(reduced ? nil : Motion.rebound, value: over)
         Text(group.name).font(.system(size: 17,weight: .medium)).lineLimit(2)
         Text("\(group.ids.count) 条").foregroundStyle(.secondary)
       }.padding(18).frame(maxWidth: .infinity, minHeight: 114, alignment: .bottomLeading)
         .background(accent.opacity(over ? 0.125 : 0.065), in: RoundedRectangle(cornerRadius: 14))
+        .overlay {
+          RoundedRectangle(cornerRadius: 14).strokeBorder(accent.opacity(over ? 0.32 : 0))
+            .allowsHitTesting(false)
+        }
         .contentShape(Rectangle())
     }.buttonStyle(.plain)
       .overlay(alignment: .topTrailing) {
@@ -96,7 +103,7 @@ extension Home {
                   return true
                 }
             }
-          }
+          }.animation(reduceMotion ? nil : Motion.layout, value: book.sets.map(\.id))
         }.padding(.horizontal, 3)
       }
     }
